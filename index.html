@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>壅塞費模型 Congestion Pricing｜BPR 路段延滯、Pigouvian 最適費率與尖峰分散</title>
+<style>
+:root{--bg:#10131c;--panel:#181d2c;--panel2:#212940;--ink:#eef1fa;--mut:#a3adc9;--acc:#ffb454;--acc2:#5fd0a5;--acc3:#6cb8ff;--bad:#ff6b7a;--line:#2e3854}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1180px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1180px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1fr) 330px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:17px;margin:0 0 8px}
+.card h3{font-size:15px;margin:14px 0 6px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#12172a}
+#chart{aspect-ratio:16/8}
+#chart2{aspect-ratio:16/7;margin-top:10px}
+#peakChart{aspect-ratio:16/7}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin-top:8px}
+.sw{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font-size:15px;cursor:pointer;min-height:42px}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);color:#23160a;border-color:var(--acc);font-weight:700}
+button[aria-pressed="true"]{background:var(--acc2);color:#0c241a;border-color:var(--acc2);font-weight:700}
+label.ctl{display:block;font-size:14px;color:var(--mut);margin:12px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin-top:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:10px}
+.stat .k{font-size:12.5px;color:var(--mut)}
+.stat .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{font-size:12.5px;color:var(--mut)}
+.note{font-size:13.5px;color:var(--mut)}
+.note b{color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+.pos{color:var(--acc2)}.neg{color:var(--bad)}
+.eq{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;overflow-x:auto;white-space:nowrap}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>壅塞費模型 Congestion Pricing</h1>
+<p class="sub">一條瓶頸路段的靜態均衡模型：BPR 流量—延滯函數 × 線性需求彈性，解出流量、旅行時間、最適（Pigouvian）費率、營收與福利，並模擬尖峰分散。所有參數皆為<b>示意值</b>，非任何城市的實測資料。</p>
+</header>
+<main>
+<section>
+<div class="card">
+<h2>費率曲線：旅行時間與通過量 vs 壅塞費</h2>
+<canvas id="chart" width="880" height="440"></canvas>
+<div class="legend">
+<span><span class="sw" style="background:#ffb454"></span>旅行時間（分鐘，左軸）</span>
+<span><span class="sw" style="background:#6cb8ff"></span>通過量（輛/小時，右軸）</span>
+<span><span class="sw" style="background:#5fd0a5"></span>最適費率（福利最大）</span>
+<span><span class="sw" style="background:#eef1fa"></span>目前費率</span>
+</div>
+<canvas id="chart2" width="880" height="385"></canvas>
+<div class="legend">
+<span><span class="sw" style="background:#5fd0a5"></span>營收（萬元/小時，左軸）</span>
+<span><span class="sw" style="background:#ff6b7a"></span>福利增益 vs 零費率（萬元/小時，右軸）</span>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">均衡流量 q</div><div class="v" id="stQ">–</div><div class="u">輛/小時</div></div>
+<div class="stat"><div class="k">旅行時間 t(q)</div><div class="v" id="stT">–</div><div class="u">分鐘（自由流 <span id="stT0">–</span> 分）</div></div>
+<div class="stat"><div class="k">流量/容量比 v/c</div><div class="v" id="stVC">–</div><div class="u" id="stVCnote">–</div></div>
+<div class="stat"><div class="k">邊際外部成本 MEC</div><div class="v" id="stMEC">–</div><div class="u">元/輛（你拖慢所有人的成本）</div></div>
+<div class="stat"><div class="k">最適費率 τ*</div><div class="v" id="stOpt">–</div><div class="u">元/輛（Pigouvian）</div></div>
+<div class="stat"><div class="k">營收</div><div class="v" id="stRev">–</div><div class="u">萬元/小時</div></div>
+<div class="stat"><div class="k">總旅行時間</div><div class="v" id="stTTT">–</div><div class="u">車輛·小時/小時</div></div>
+<div class="stat"><div class="k">福利增益 vs 零費率</div><div class="v" id="stWel">–</div><div class="u">萬元/小時（消費者剩餘＋營收）</div></div>
+</div>
+<p class="note" id="verdict"></p>
+</div>
+
+<div class="card">
+<h2>尖峰分散 Peak Spreading（出發時間選擇）</h2>
+<p class="note">把晨間尖峰切成 9 個 30 分鐘時段（06:00–10:30）。每位用路人有偏好的出發時段，改到其他時段要付「班表延誤成本」（示意 40 元/時段）；選擇機率用 multinomial logit（θ = 0.022/元），總旅次再依平均廣義成本以同一條需求彈性增減，迭代到固定點。比較不同收費時段設計下，尖峰是否被「攤平」。注意「僅尖峰收費」可能在收費邊界擠出新的肩部尖峰，階梯式費率通常較平滑——切換設計看圖。</p>
+<div class="row" role="group" aria-label="收費時段設計">
+<button id="btnSchedNone" aria-pressed="false">不收費</button>
+<button id="btnSchedFlat" aria-pressed="false">全時段平費率</button>
+<button id="btnSchedPeak" aria-pressed="true">僅尖峰 3 時段</button>
+<button id="btnSchedGrad" aria-pressed="false">階梯式（鐘形）</button>
+</div>
+<canvas id="peakChart" width="880" height="385"></canvas>
+<div class="legend">
+<span><span class="sw" style="background:#3d4a70"></span>不收費的流量</span>
+<span><span class="sw" style="background:#ffb454"></span>目前設計的流量</span>
+<span><span class="sw" style="background:#ff6b7a"></span>該時段費率（右軸）</span>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">尖峰時段流量</div><div class="v" id="stPeakQ">–</div><div class="u">輛/小時（不收費 <span id="stPeakQ0">–</span>）</div></div>
+<div class="stat"><div class="k">尖峰時段旅行時間</div><div class="v" id="stPeakT">–</div><div class="u">分鐘（不收費 <span id="stPeakT0">–</span> 分）</div></div>
+<div class="stat"><div class="k">晨間總旅次</div><div class="v" id="stPeakTrips">–</div><div class="u">輛（不收費 <span id="stPeakTrips0">–</span>）</div></div>
+<div class="stat"><div class="k">晨間總營收</div><div class="v" id="stPeakRev">–</div><div class="u">萬元 / 4.5 小時</div></div>
+<div class="stat"><div class="k">肩部時段占比</div><div class="v" id="stShoulder">–</div><div class="u">%（尖峰外 6 時段，不收費 <span id="stShoulder0">–</span>%）</div></div>
+</div>
+</div>
+
+<div class="card">
+<h2>公平性 Equity：誰付、誰受益？</h2>
+<p class="note">時間節省對所有人相同（分鐘數一樣），但換算成錢取決於時間價值（VOT）；費率卻是人人同額。下表以三個示意所得組別，比較「目前費率 vs 不收費」下每趟的淨效益與費率占日所得比例。</p>
+<table>
+<thead><tr><th>組別（示意）</th><th>日所得</th><th>VOT</th><th>省時價值</th><th>付費</th><th>每趟淨效益</th><th>費率/日所得</th></tr></thead>
+<tbody id="eqBody"></tbody>
+</table>
+<p class="note"><b>怎麼讀：</b>單看「自己付費 vs 自己省時」，連高所得組也常為負——因為費率收入是移轉（transfer）而非消失，福利增益來自營收用途與被嚇退旅次的外部性消除；若營收不回饋用路人，駕駛整體是淨付出。低所得組 VOT 低、付費占所得比例高，淨效益常為負——這正是壅塞費最常被批評的累退性。實務上的配套包括：營收專款投入大眾運輸（讓不開車的人受益）、低所得折扣或抵免、以及把營收以定額方式回饋居民。模型本身只算效率（福利最大），<b>不</b>自動保證公平；費率設計必須同時決定營收用途。本頁數字皆為示意參數下的推演，不代表任何真實族群。</p>
+</div>
+</section>
+
+<aside>
+<div class="card">
+<h2>參數（示意值）</h2>
+<label class="ctl">壅塞費 τ <b><span id="vToll">50</span> 元/輛</b></label>
+<input type="range" id="rngToll" min="0" max="240" step="1" value="50">
+<div class="row">
+<button id="btnZero">零費率</button>
+<button id="btnOptimal" class="primary">設為最適費率 τ*</button>
+<button id="btnDouble">2 × τ*</button>
+</div>
+<label class="ctl">路段容量 c <b><span id="vCap">4000</span> 輛/小時</b></label>
+<input type="range" id="rngCap" min="1500" max="8000" step="100" value="4000">
+<label class="ctl">自由流旅行時間 t₀ <b><span id="vT0">20</span> 分鐘</b></label>
+<input type="range" id="rngT0" min="5" max="45" step="1" value="20">
+<label class="ctl">參考需求 q<sub>ref</sub>（自由流、零費率時） <b><span id="vQref">5200</span> 輛/小時</b></label>
+<input type="range" id="rngQref" min="1500" max="10000" step="100" value="5200">
+<label class="ctl">需求價格彈性 ε <b><span id="vEps">0.40</b></b></label>
+<input type="range" id="rngEps" min="0.05" max="1.2" step="0.05" value="0.4">
+<label class="ctl">時間價值 VOT <b><span id="vVot">300</span> 元/小時</b></label>
+<input type="range" id="rngVot" min="80" max="900" step="10" value="300">
+<label class="ctl">BPR 參數 α <b><span id="vAlpha">0.15</span></b></label>
+<input type="range" id="rngAlpha" min="0.05" max="1" step="0.05" value="0.15">
+<label class="ctl">BPR 參數 β <b><span id="vBeta">4</span></b></label>
+<input type="range" id="rngBeta" min="1" max="6" step="0.5" value="4">
+<h3>情境</h3>
+<div class="row">
+<button id="btnPresetCity">市中心瓶頸</button>
+<button id="btnPresetHighway">高速公路拓寬後</button>
+<button id="btnPresetLowDemand">離峰低需求</button>
+</div>
+<p class="note" id="status"></p>
+</div>
+
+<div class="card">
+<h2>模型</h2>
+<div class="eq">t(q) = t₀ · (1 + α (q/c)<sup>β</sup>)　（BPR 函數）</div>
+<p class="note">需求為線性：q = A − b·(VOT·t(q) + τ)，其中 b 由參考點（自由流、零費率、流量 q<sub>ref</sub>）的彈性 ε 校準：b = ε·q<sub>ref</sub>/(VOT·t₀)，A = q<sub>ref</sub> + b·VOT·t₀。均衡以二分法解固定點。</p>
+<div class="eq">MEC = q · VOT · dt/dq = VOT · t₀ · αβ (q/c)<sup>β</sup></div>
+<p class="note"><b>Pigouvian 原則：</b>最適費率等於邊際外部成本——多一輛車讓所有人多花的時間成本。本頁同時用兩種方法求 τ*：(1) 解 q = A − b·(VOT·t(q) + MEC(q)) 的固定點；(2) 直接以黃金分割搜尋福利（消費者剩餘＋營收）最大的費率。兩者應互相吻合（見狀態列）。</p>
+<p class="note"><b>模型限制：</b>靜態單路段模型——沒有排隊回堵（spillback）、號誌、路網改道、長期誘發需求，也假設所有人 VOT 相同（公平性表另行拆分）。BPR 的 α、β 預設 0.15 / 4 為美國公路容量手冊的傳統示意值。真實費率設計需要實測流量、彈性與路網模型。</p>
+</div>
+</aside>
+</main>
+<footer>
+<p><b>免責聲明：</b>本頁為教學與示意用途的靜態壅塞模型，所有參數（容量、需求、彈性、時間價值、所得組別）皆為示意值，非任何城市、路段或族群的實測資料；計算結果不構成交通政策、投資或定價建議。實際壅塞費設計應以實測資料與完整路網模型評估，並考量公平性與配套措施。</p>
+</footer>
+<script>
+"use strict";
+/* ================= core model ================= */
+const DEFAULTS={t0:20,capacity:4000,qRef:5200,elasticity:0.4,vot:300,alpha:0.15,beta:4,toll:50};
+
+function bprTime(q,p){ // minutes
+  if(q<=0)return p.t0;
+  return p.t0*(1+p.alpha*Math.pow(q/p.capacity,p.beta));
+}
+function mec(q,p){ // NT$ per vehicle: q * vot * dt/dq, vot in NT$/min
+  if(q<=0)return 0;
+  return (p.vot/60)*p.t0*p.alpha*p.beta*Math.pow(q/p.capacity,p.beta);
+}
+function demandParams(p){
+  const gcRef=(p.vot/60)*p.t0;                 // generalized cost at free flow, no toll
+  const b=p.elasticity*p.qRef/gcRef;           // slope calibrated from elasticity at ref point
+  const A=p.qRef+b*gcRef;
+  return {A,b,gcRef,choke:A/b};
+}
+function equilibrium(p,toll){
+  const {A,b}=demandParams(p), votMin=p.vot/60;
+  // solve q = max(0, A - b*(vot*t(q)+toll)) by bisection; RHS decreasing in q
+  let lo=0, hi=Math.max(A,1);
+  const f=q=>A-b*(votMin*bprTime(q,p)+toll)-q;
+  if(f(0)<=0)return finish(p,toll,0);
+  for(let i=0;i<200;i++){const mid=(lo+hi)/2; if(f(mid)>0)lo=mid; else hi=mid;}
+  return finish(p,toll,(lo+hi)/2);
+}
+function finish(p,toll,q){
+  const {A,b}=demandParams(p), votMin=p.vot/60;
+  const t=bprTime(q,p), gc=votMin*t+toll;
+  const grossBenefit=q>0?(A*q-q*q/2)/b:0;      // integral of inverse demand
+  const timeCost=q*votMin*t;
+  const revenue=toll*q;
+  const consumerSurplus=grossBenefit-q*gc;
+  return {q,t,toll,gc,vc:q/p.capacity,mec:mec(q,p),revenue,
+    totalTravelTimeH:q*t/60,timeCost,grossBenefit,consumerSurplus,
+    welfare:grossBenefit-timeCost};            // = consumerSurplus + revenue
+}
+function welfareAt(p,toll){return equilibrium(p,toll).welfare;}
+function pigouvian(p){
+  // solve q = A - b*(vot*t(q) + MEC(q)); toll* = MEC(q*)
+  const {A,b}=demandParams(p), votMin=p.vot/60;
+  const f=q=>A-b*(votMin*bprTime(q,p)+mec(q,p))-q;
+  if(f(0)<=0)return {q:0,toll:0,t:p.t0};
+  let lo=0,hi=Math.max(A,1);
+  for(let i=0;i<200;i++){const mid=(lo+hi)/2; if(f(mid)>0)lo=mid; else hi=mid;}
+  const q=(lo+hi)/2;
+  return {q,toll:mec(q,p),t:bprTime(q,p)};
+}
+function optimalToll(p){
+  // golden-section maximization of welfare over toll in [0, choke]
+  const {choke}=demandParams(p);
+  let a=0,bnd=Math.max(choke,1);
+  const gr=(Math.sqrt(5)-1)/2;
+  let c=bnd-gr*(bnd-a), d=a+gr*(bnd-a);
+  for(let i=0;i<120;i++){
+    if(welfareAt(p,c)<welfareAt(p,d)){a=c;c=d;d=a+gr*(bnd-a);}
+    else{bnd=d;d=c;c=bnd-gr*(bnd-a);}
+  }
+  const toll=(a+bnd)/2, eq=equilibrium(p,toll);
+  return {toll,q:eq.q,t:eq.t,welfare:eq.welfare,revenue:eq.revenue};
+}
+function sweep(p,tollMax,steps){
+  const out=[];
+  for(let i=0;i<=steps;i++){
+    const toll=tollMax*i/steps, eq=equilibrium(p,toll);
+    out.push({toll,q:eq.q,t:eq.t,revenue:eq.revenue,welfare:eq.welfare,vc:eq.vc});
+  }
+  return out;
+}
+/* ---- peak spreading: departure-time logit over 9 half-hour slices ---- */
+const SLICE_LABELS=["06:00","06:30","07:00","07:30","08:00","08:30","09:00","09:30","10:00"];
+function tollSchedule(kind,peakToll){
+  const n=SLICE_LABELS.length, mid=(n-1)/2, out=new Array(n).fill(0);
+  for(let i=0;i<n;i++){
+    if(kind==="flat")out[i]=peakToll;
+    else if(kind==="peak")out[i]=Math.abs(i-mid)<=1?peakToll:0;
+    else if(kind==="grad")out[i]=peakToll*Math.exp(-Math.pow(i-mid,2)/(2*1.4*1.4));
+  }
+  return out;
+}
+function peakSpread(p,kind,peakToll,opts){
+  opts=opts||{};
+  const theta=opts.theta!=null?opts.theta:0.022;       // logit scale, per NT$
+  const schedCost=opts.schedCost!=null?opts.schedCost:40; // NT$ per slice shifted
+  const n=SLICE_LABELS.length, mid=(n-1)/2;
+  // preferred-departure distribution (Gaussian over slices)
+  let pref=[];let ps=0;
+  for(let i=0;i<n;i++){const w=Math.exp(-Math.pow(i-mid,2)/(2*1.6*1.6));pref.push(w);ps+=w;}
+  pref=pref.map(w=>w/ps);
+  const tolls=tollSchedule(kind,peakToll);
+  const votMin=p.vot/60, {b,gcRef}=demandParams(p);
+  // total morning trips if generalized cost were gcRef everywhere:
+  // peak-slice rate = qRef at pref peak share -> total trips Q0 (veh, 0.5h slices)
+  const Q0=(p.qRef/Math.max.apply(null,pref))*0.5*1.42; // scaled so no-toll peak rate ≈ equilibrium flow
+  const bTot=b*0.5*n*0.35; // aggregate slope (illustrative scaling of hourly slope)
+  let q=pref.map(s=>s*Q0/0.5); // veh/h rate per slice, initial guess
+  for(let iter=0;iter<300;iter++){
+    const gc=q.map((qi,i)=>votMin*bprTime(qi,p)+tolls[i]);
+    // choice probabilities P(j|i) and expected GC
+    const share=new Array(n).fill(0); let expGC=0;
+    for(let i=0;i<n;i++){
+      const u=[];let mx=-Infinity;
+      for(let j=0;j<n;j++){const v=-theta*(gc[j]+schedCost*Math.abs(j-i));u.push(v);if(v>mx)mx=v;}
+      let den=0;const ex=u.map(v=>{const e=Math.exp(v-mx);den+=e;return e;});
+      for(let j=0;j<n;j++){const pr=ex[j]/den;share[j]+=pref[i]*pr;expGC+=pref[i]*pr*(gc[j]+schedCost*Math.abs(j-i));}
+    }
+    const Q=Math.max(0,Q0-bTot*(expGC-gcRef));
+    const qNew=share.map(s=>s*Q/0.5);
+    let delta=0;
+    for(let j=0;j<n;j++){delta=Math.max(delta,Math.abs(qNew[j]-q[j]));q[j]+=0.5*(qNew[j]-q[j]);}
+    if(delta<0.01)break;
+  }
+  const slices=q.map((qi,i)=>({label:SLICE_LABELS[i],prefShare:pref[i],q:qi,
+    t:bprTime(qi,p),toll:tolls[i],gc:votMin*bprTime(qi,p)+tolls[i]}));
+  const totalTrips=q.reduce((s,qi)=>s+qi*0.5,0);
+  const revenue=slices.reduce((s,sl)=>s+sl.toll*sl.q*0.5,0);
+  const totalTimeH=slices.reduce((s,sl)=>s+sl.q*0.5*sl.t/60,0);
+  const peakIdx=q.indexOf(Math.max.apply(null,q));
+  const shoulderShare=totalTrips>0?
+    slices.reduce((s,sl,i)=>s+(Math.abs(i-mid)>1?sl.q*0.5:0),0)/totalTrips:0;
+  return {kind,slices,totalTrips,revenue,totalTimeH,peakIdx,
+    peakQ:q[peakIdx],peakT:slices[peakIdx].t,shoulderShare};
+}
+/* ---- equity breakdown (illustrative groups) ---- */
+const EQUITY_GROUPS=[
+  {name:"低所得",income:1200,vot:150},
+  {name:"中所得",income:2500,vot:300},
+  {name:"高所得",income:5000,vot:600}
+];
+function equity(p,toll){
+  const base=equilibrium(p,0), cur=equilibrium(p,toll);
+  const timeSaved=base.t-cur.t; // minutes, same for everyone
+  return EQUITY_GROUPS.map(g=>{
+    const valueSaved=(g.vot/60)*timeSaved;
+    return {name:g.name,income:g.income,vot:g.vot,timeSaved,valueSaved,
+      toll,net:valueSaved-toll,burdenPct:g.income>0?toll/g.income*100:0};
+  });
+}
+
+/* ================= UI ================= */
+const state=Object.assign({},DEFAULTS);
+let scheduleKind="peak";
+const $=id=>document.getElementById(id);
+const fmt=(x,d)=>Number(x).toLocaleString("zh-Hant",{minimumFractionDigits:d||0,maximumFractionDigits:d||0});
+
+function ctx2d(id){try{const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function drawCurves(cv,series,xMax,markers){
+  const ctx=ctx2d(cv);if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=58,padR=58,padT=18,padB=42;
+  ctx.clearRect(0,0,W,H);
+  ctx.font="13px system-ui,sans-serif";
+  // y ranges per axis side
+  const ranges={};
+  series.forEach(s=>{
+    const vals=s.pts.map(p=>p[1]);let mn=Math.min.apply(null,vals),mx=Math.max.apply(null,vals);
+    if(s.zeroBase)mn=Math.min(0,mn);
+    if(mx-mn<1e-9)mx=mn+1;
+    const pad=(mx-mn)*0.12;mn-=pad;mx+=pad;
+    if(!ranges[s.axis])ranges[s.axis]={mn,mx};
+    else{ranges[s.axis].mn=Math.min(ranges[s.axis].mn,mn);ranges[s.axis].mx=Math.max(ranges[s.axis].mx,mx);}
+  });
+  const X=v=>padL+(W-padL-padR)*v/xMax;
+  const Y=(v,axis)=>{const r=ranges[axis];return padT+(H-padT-padB)*(1-(v-r.mn)/(r.mx-r.mn));};
+  ctx.strokeStyle="#2e3854";ctx.fillStyle="#a3adc9";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const y=padT+(H-padT-padB)*i/4;
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    const lv=ranges.L.mx-(ranges.L.mx-ranges.L.mn)*i/4;
+    ctx.textAlign="right";ctx.fillText(fmt(lv,lv<10?1:0),padL-6,y+4);
+    if(ranges.R){const rv=ranges.R.mx-(ranges.R.mx-ranges.R.mn)*i/4;
+      ctx.textAlign="left";ctx.fillText(fmt(rv,rv<10?1:0),W-padR+6,y+4);}
+  }
+  ctx.textAlign="center";
+  for(let i=0;i<=4;i++){const v=xMax*i/4;ctx.fillText(fmt(v),X(v),H-padB+20);}
+  ctx.fillText("壅塞費（元/輛）",W/2,H-4);
+  (markers||[]).forEach(m=>{
+    if(m.x>xMax)return;
+    ctx.strokeStyle=m.color;ctx.setLineDash([6,5]);ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(X(m.x),padT);ctx.lineTo(X(m.x),H-padB);ctx.stroke();
+    ctx.setLineDash([]);ctx.fillStyle=m.color;ctx.textAlign="center";
+    ctx.fillText(m.label,X(m.x),padT-4);
+  });
+  series.forEach(s=>{
+    ctx.strokeStyle=s.color;ctx.lineWidth=2.6;ctx.beginPath();
+    s.pts.forEach((p,i)=>{const x=X(p[0]),y=Y(p[1],s.axis);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();
+  });
+}
+function drawPeak(base,cur){
+  const cv=$("peakChart"),ctx=ctx2d("peakChart");if(!ctx)return;
+  const W=cv.width,H=cv.height,padL=58,padR=58,padT=18,padB=42,n=cur.slices.length;
+  ctx.clearRect(0,0,W,H);ctx.font="13px system-ui,sans-serif";
+  const qMax=Math.max.apply(null,base.slices.map(s=>s.q).concat(cur.slices.map(s=>s.q)))*1.15;
+  const tollMax=Math.max(10,Math.max.apply(null,cur.slices.map(s=>s.toll)))*1.2;
+  const bw=(W-padL-padR)/n;
+  const Yq=v=>padT+(H-padT-padB)*(1-v/qMax);
+  const Yt=v=>padT+(H-padT-padB)*(1-v/tollMax);
+  ctx.strokeStyle="#2e3854";ctx.fillStyle="#a3adc9";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const y=padT+(H-padT-padB)*i/4;
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(fmt(qMax*(1-i/4)),padL-6,y+4);
+    ctx.textAlign="left";ctx.fillText(fmt(tollMax*(1-i/4)),W-padR+6,y+4);
+  }
+  for(let i=0;i<n;i++){
+    const x=padL+bw*i;
+    ctx.fillStyle="#3d4a70";
+    ctx.fillRect(x+bw*0.08,Yq(base.slices[i].q),bw*0.38,H-padB-Yq(base.slices[i].q));
+    ctx.fillStyle="#ffb454";
+    ctx.fillRect(x+bw*0.52,Yq(cur.slices[i].q),bw*0.38,H-padB-Yq(cur.slices[i].q));
+    ctx.fillStyle="#a3adc9";ctx.textAlign="center";
+    ctx.fillText(cur.slices[i].label,x+bw/2,H-padB+20);
+  }
+  ctx.fillText("出發時段（左軸：輛/小時；右軸：費率 元）",W/2,H-4);
+  ctx.strokeStyle="#ff6b7a";ctx.lineWidth=2.6;ctx.beginPath();
+  cur.slices.forEach((s,i)=>{const x=padL+bw*(i+0.5),y=Yt(s.toll);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();
+  ctx.fillStyle="#ff6b7a";
+  cur.slices.forEach((s,i)=>{ctx.beginPath();ctx.arc(padL+bw*(i+0.5),Yt(s.toll),4,0,7);ctx.fill();});
+}
+
+function render(){
+  const p=state, toll=p.toll;
+  const eq=equilibrium(p,toll), eq0=equilibrium(p,0);
+  const opt=optimalToll(p), pig=pigouvian(p);
+  $("vToll").textContent=fmt(toll);$("vCap").textContent=fmt(p.capacity);
+  $("vT0").textContent=fmt(p.t0);$("vQref").textContent=fmt(p.qRef);
+  $("vEps").textContent=p.elasticity.toFixed(2);$("vVot").textContent=fmt(p.vot);
+  $("vAlpha").textContent=p.alpha.toFixed(2);$("vBeta").textContent=p.beta;
+  $("stQ").textContent=fmt(eq.q);
+  $("stT").textContent=eq.t.toFixed(1);$("stT0").textContent=fmt(p.t0);
+  $("stVC").textContent=eq.vc.toFixed(2);
+  $("stVCnote").textContent=eq.vc>1?"超過容量，延滯陡升":(eq.vc>0.85?"接近容量":"容量尚有餘裕");
+  $("stMEC").textContent=fmt(eq.mec);
+  $("stOpt").textContent=fmt(opt.toll);
+  $("stRev").textContent=(eq.revenue/10000).toFixed(1);
+  $("stTTT").textContent=fmt(eq.totalTravelTimeH);
+  const welGain=(eq.welfare-eq0.welfare)/10000;
+  $("stWel").textContent=(welGain>=0?"+":"")+welGain.toFixed(1);
+  $("stWel").className="v "+(welGain>=0?"pos":"neg");
+  const maxWel=(opt.welfare-eq0.welfare)/10000;
+  let verdict;
+  if(toll===0)verdict="目前不收費：每位駕駛只考慮自己的時間，忽略自己拖慢他人的邊際外部成本（MEC ≈ "+fmt(eq0.mec)+" 元/輛），流量因此高於社會最適。";
+  else if(Math.abs(toll-opt.toll)<=Math.max(3,opt.toll*0.08))verdict="費率接近最適 τ* ≈ "+fmt(opt.toll)+" 元：福利增益約 "+welGain.toFixed(1)+" 萬元/小時（理論最大約 "+maxWel.toFixed(1)+" 萬元/小時），旅行時間由 "+eq0.t.toFixed(1)+" 分降至 "+eq.t.toFixed(1)+" 分。";
+  else if(toll<opt.toll)verdict="費率低於最適 τ* ≈ "+fmt(opt.toll)+" 元：仍有未內部化的壅塞外部性，提高費率還能增加福利（目前增益 "+welGain.toFixed(1)+" 萬元/小時，最大約 "+maxWel.toFixed(1)+" 萬元/小時）。";
+  else verdict="費率已超過最適 τ* ≈ "+fmt(opt.toll)+" 元：被嚇退的旅次損失大於省下的時間，福利增益回落（目前 "+welGain.toFixed(1)+" 萬元/小時，最大約 "+maxWel.toFixed(1)+" 萬元/小時），但營收可能更高——效率與營收目標並不一致。";
+  $("verdict").textContent=verdict;
+  $("status").textContent="兩種 τ* 求法交叉驗證：Pigouvian 固定點 "+fmt(pig.toll)+" 元（q*="+fmt(pig.q)+"）vs 福利黃金分割搜尋 "+fmt(opt.toll)+" 元（q*="+fmt(opt.q)+"）。參數皆為示意值。";
+  const tollMax=Math.max(240,opt.toll*2.2);
+  const sw=sweep(p,tollMax,60);
+  const markers=[{x:opt.toll,color:"#5fd0a5",label:"τ*="+fmt(opt.toll)},
+                 {x:toll,color:"#eef1fa",label:"目前 "+fmt(toll)}];
+  drawCurves($("chart"),[
+    {pts:sw.map(s=>[s.toll,s.t]),color:"#ffb454",axis:"L"},
+    {pts:sw.map(s=>[s.toll,s.q]),color:"#6cb8ff",axis:"R"}
+  ],tollMax,markers);
+  drawCurves($("chart2"),[
+    {pts:sw.map(s=>[s.toll,s.revenue/10000]),color:"#5fd0a5",axis:"L",zeroBase:true},
+    {pts:sw.map(s=>[s.toll,(s.welfare-eq0.welfare)/10000]),color:"#ff6b7a",axis:"R",zeroBase:true}
+  ],tollMax,markers);
+  // peak spreading (peak toll = current toll slider, or optimal if slider is 0)
+  const peakToll=toll>0?toll:opt.toll;
+  const base=peakSpread(p,"none",0), cur=peakSpread(p,scheduleKind,peakToll);
+  drawPeak(base,cur);
+  $("stPeakQ").textContent=fmt(cur.peakQ);$("stPeakQ0").textContent=fmt(base.peakQ);
+  $("stPeakT").textContent=cur.peakT.toFixed(1);$("stPeakT0").textContent=base.peakT.toFixed(1);
+  $("stPeakTrips").textContent=fmt(cur.totalTrips);$("stPeakTrips0").textContent=fmt(base.totalTrips);
+  $("stPeakRev").textContent=(cur.revenue/10000).toFixed(1);
+  $("stShoulder").textContent=(cur.shoulderShare*100).toFixed(1);
+  $("stShoulder0").textContent=(base.shoulderShare*100).toFixed(1);
+  // equity table
+  $("eqBody").innerHTML=equity(p,toll).map(g=>
+    "<tr><td>"+g.name+"</td><td>"+fmt(g.income)+" 元</td><td>"+fmt(g.vot)+" 元/時</td><td>"+
+    fmt(g.valueSaved)+" 元</td><td>"+fmt(g.toll)+" 元</td><td class=\""+(g.net>=0?"pos":"neg")+"\">"+
+    (g.net>=0?"+":"")+fmt(g.net)+" 元</td><td>"+g.burdenPct.toFixed(1)+"%</td></tr>").join("");
+  return {eq,eq0,opt,pig,base,cur};
+}
+function bindRange(id,key,parse){
+  $(id).addEventListener("input",e=>{state[key]=parse(e.target.value);render();});
+}
+bindRange("rngToll","toll",Number);
+bindRange("rngCap","capacity",Number);
+bindRange("rngT0","t0",Number);
+bindRange("rngQref","qRef",Number);
+bindRange("rngEps","elasticity",Number);
+bindRange("rngVot","vot",Number);
+bindRange("rngAlpha","alpha",Number);
+bindRange("rngBeta","beta",Number);
+function setToll(v){
+  state.toll=Math.max(0,Math.min(240,Math.round(v)));
+  $("rngToll").value=state.toll;render();
+}
+$("btnZero").addEventListener("click",()=>setToll(0));
+$("btnOptimal").addEventListener("click",()=>setToll(optimalToll(state).toll));
+$("btnDouble").addEventListener("click",()=>setToll(optimalToll(state).toll*2));
+const SCHED_BTNS={none:"btnSchedNone",flat:"btnSchedFlat",peak:"btnSchedPeak",grad:"btnSchedGrad"};
+Object.keys(SCHED_BTNS).forEach(kind=>{
+  $(SCHED_BTNS[kind]).addEventListener("click",()=>{
+    scheduleKind=kind;
+    Object.keys(SCHED_BTNS).forEach(k=>$(SCHED_BTNS[k]).setAttribute("aria-pressed",k===kind?"true":"false"));
+    render();
+  });
+});
+function preset(patch){
+  Object.assign(state,DEFAULTS,patch);
+  $("rngToll").value=state.toll;$("rngCap").value=state.capacity;$("rngT0").value=state.t0;
+  $("rngQref").value=state.qRef;$("rngEps").value=state.elasticity;$("rngVot").value=state.vot;
+  $("rngAlpha").value=state.alpha;$("rngBeta").value=state.beta;
+  render();
+}
+$("btnPresetCity").addEventListener("click",()=>preset({}));
+$("btnPresetHighway").addEventListener("click",()=>preset({capacity:7000,t0:15,qRef:6500,toll:40}));
+$("btnPresetLowDemand").addEventListener("click",()=>preset({qRef:2200,toll:0}));
+render();
+
+window.__app={DEFAULTS,bprTime,mec,demandParams,equilibrium,welfareAt,pigouvian,
+  optimalToll,sweep,tollSchedule,peakSpread,equity,EQUITY_GROUPS,SLICE_LABELS,
+  state,render,setToll,
+  getScheduleKind:()=>scheduleKind};
+</script>
+</body>
+</html>
